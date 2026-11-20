@@ -60,7 +60,6 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             command.setTabCompleter(this);
         }
 
-        getLogger().info("SHLoreValue (Optimized) enabled with ProtocolLib integration!");
     }
 
     /**
