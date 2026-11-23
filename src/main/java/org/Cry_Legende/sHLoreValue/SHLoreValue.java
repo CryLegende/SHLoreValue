@@ -20,12 +20,16 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
+import org.bukkit.configuration.ConfigurationSection;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
 import java.util.*;
 
 public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompleter {
@@ -34,11 +38,22 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     private static final String MESSAGES_FILE = "messages.yml";
     private static final String DEFAULT_LORE = "&8%value% Niv. d'île";
     private static final String DEFAULT_SSB2_PATH = "plugins/SuperiorSkyblock2/block-values/levels.yml";
+    private static final String DEFAULT_SHOPS_PATH = "plugins/ShopGUIPlus/shops";
+    private static final String DEFAULT_SELL = "&8%price% SHC à la revente";
+    private static final String DEFAULT_SELL_STACK = "&8%price% SHC à la revente &8(%total% les %amount%)";
+
+    /** Prix de revente (ShopGUIPlus) : prix d'un objet seul et formats de ligne, échangés d'un coup comme la table. */
+    private record SellTable(Map<Material, Double> prices, String unitLine, String stackLine, String pattern) {
+        static final SellTable EMPTY = new SellTable(Map.of(), "", "", "#,##0.##");
+    }
 
     // Table optimisée : contient directement la ligne de lore finale pour chaque matériau. Elle n'est jamais modifiée
     // après sa publication : un reload en construit une nouvelle et l'échange d'un coup, les threads de paquets
     // lisent toujours une table complète.
     private volatile Map<Material, String> cachedLoreLines = Map.of();
+    private volatile SellTable sellTable = SellTable.EMPTY;
+    // DecimalFormat n'est pas sûr entre threads : un par thread de paquets
+    private final ThreadLocal<DecimalFormat> formats = new ThreadLocal<>();
     private volatile YamlConfiguration messages = new YamlConfiguration();
     private ProtocolManager protocolManager;
 
@@ -79,7 +94,67 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
         FileConfiguration ssbConfig = YamlConfiguration.loadConfiguration(ssbValuesFile);
         cachedLoreLines = buildTable(loreTextFormat, ssbConfig);
-        getLogger().info("Chargé " + cachedLoreLines.size() + " valeurs de blocs depuis le fichier de SuperiorSkyblock2.");
+        sellTable = buildSellTable(config);
+        getLogger().info("Chargé " + cachedLoreLines.size() + " valeurs de blocs et " + sellTable.prices().size()
+                + " prix de revente.");
+    }
+
+    /**
+     * Prix de revente lus dans les boutiques de ShopGUIPlus (sellPrice / quantity) : seulement les objets simples
+     * (type item, sans nom, lore, enchantements ni données), le seul cas où ShopGUIPlus reprend l'objet d'un joueur.
+     * Plusieurs lignes pour un même matériau : le meilleur prix.
+     */
+    private SellTable buildSellTable(FileConfiguration config) {
+        if (!config.getBoolean("sell-lore-enabled", true)) {
+            return SellTable.EMPTY;
+        }
+        File dir = ssbFile(config.getString("shopguiplus-shops-path", DEFAULT_SHOPS_PATH));
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".yml"));
+        Map<Material, Double> prices = new EnumMap<>(Material.class);
+        if (files == null) {
+            getLogger().warning("Dossier des boutiques de ShopGUIPlus introuvable : " + dir.getAbsolutePath());
+        } else {
+            for (File f : files) {
+                YamlConfiguration shopFile = YamlConfiguration.loadConfiguration(f);
+                for (String shopId : shopFile.getKeys(false)) {
+                    ConfigurationSection items = shopFile.getConfigurationSection(shopId + ".items");
+                    if (items == null) {
+                        continue;
+                    }
+                    for (String id : items.getKeys(false)) {
+                        ConfigurationSection it = items.getConfigurationSection(id);
+                        if (it == null || !"item".equalsIgnoreCase(it.getString("type", "item"))) {
+                            continue;
+                        }
+                        ConfigurationSection item = it.getConfigurationSection("item");
+                        double sell = it.getDouble("sellPrice", -1);
+                        if (item == null || sell <= 0 || isCustom(item)) {
+                            continue;
+                        }
+                        Material mat = Material.matchMaterial(item.getString("material", ""));
+                        if (mat == null) {
+                            continue;
+                        }
+                        int quantity = Math.max(1, item.getInt("quantity", 1));
+                        prices.merge(mat, sell / quantity, Math::max);
+                    }
+                }
+            }
+        }
+        return new SellTable(Collections.unmodifiableMap(prices),
+                ChatColor.translateAlternateColorCodes('&', config.getString("sell-lore-text", DEFAULT_SELL)),
+                ChatColor.translateAlternateColorCodes('&', config.getString("sell-lore-stack-text", DEFAULT_SELL_STACK)),
+                config.getString("price-format", "#,##0.##"));
+    }
+
+    private static boolean isCustom(ConfigurationSection item) {
+        for (String k : List.of("name", "lore", "enchantments", "nbt", "customModelData", "potion", "skull", "flags",
+                "components", "itemName", "model")) {
+            if (item.contains(k)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private File ssbFile(String path) {
@@ -142,7 +217,9 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         messages = withDefaults(newMessages);
         Map<Material, String> table = buildTable(newConfig.getString("lore-text", DEFAULT_LORE), ssbConfig);
         cachedLoreLines = table;
-        getLogger().info("Rechargé : " + table.size() + " valeurs de blocs (" + sender.getName() + ").");
+        sellTable = buildSellTable(newConfig);
+        getLogger().info("Rechargé : " + table.size() + " valeurs de blocs, " + sellTable.prices().size()
+                + " prix de revente (" + sender.getName() + ").");
         sender.sendMessage(message("reloaded").replace("%count%", String.valueOf(table.size())));
     }
 
@@ -165,6 +242,15 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     private String message(String key) {
         return ChatColor.translateAlternateColorCodes('&', messages.getString(key, key));
+    }
+
+    private DecimalFormat format(String pattern) {
+        DecimalFormat f = formats.get();
+        if (f == null || !pattern.equals(f.toPattern())) {
+            f = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.ENGLISH));
+            formats.set(f);
+        }
+        return f;
     }
 
     @Override
@@ -210,22 +296,39 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         });
     }
 
+    /** Créatif : le client renvoie ses objets tels qu'il les voit, la ligne ajoutée deviendrait un vrai lore. */
+    private static boolean skip(PacketEvent event) {
+        return event.getPlayer() != null && event.getPlayer().getGameMode() == GameMode.CREATIVE;
+    }
+
+    private static boolean wanted(ItemStack item, Map<Material, String> table, SellTable sell) {
+        return item != null && (table.containsKey(item.getType()) || sell.prices().containsKey(item.getType()));
+    }
+
     private void modifyItemPacket(PacketEvent event) {
+        if (skip(event)) {
+            return;
+        }
         Map<Material, String> table = cachedLoreLines;
+        SellTable sell = sellTable;
         PacketContainer packet = event.getPacket();
         ItemStack item = packet.getItemModifier().read(0);
 
-        // On ne traite que les items qui ont une valeur dans notre cache
-        if (item != null && table.containsKey(item.getType())) {
+        // On ne traite que les items qui ont une valeur ou un prix dans nos tables
+        if (wanted(item, table, sell)) {
             ItemStack clone = item.clone(); // On clone pour ne pas modifier l'item serveur
-            if (addClientSideLore(clone, table)) { // Si l'ajout de lore a réussi...
+            if (addClientSideLore(clone, table, sell)) { // Si l'ajout de lore a réussi...
                 packet.getItemModifier().write(0, clone); // ...on envoie le clone modifié au client.
             }
         }
     }
 
     private void modifyWindowItemsPacket(PacketEvent event) {
+        if (skip(event)) {
+            return;
+        }
         Map<Material, String> table = cachedLoreLines;
+        SellTable sell = sellTable;
         PacketContainer packet = event.getPacket();
         // Le paquet WINDOW_ITEMS utilise une List, contrairement à SET_SLOT.
         // ProtocolLib gère cette différence via les modifiers (getItemListModifier vs getItemModifier).
@@ -234,9 +337,9 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         boolean changed = false;
 
         for (ItemStack item : items) {
-            if (item != null && table.containsKey(item.getType())) {
+            if (wanted(item, table, sell)) {
                 ItemStack clone = item.clone();
-                if (addClientSideLore(clone, table)) {
+                if (addClientSideLore(clone, table, sell)) {
                     modifiedItems.add(clone);
                     changed = true;
                 } else {
@@ -260,16 +363,31 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
      * @param table La table de lores en vigueur pour ce paquet.
      * @return true si l'item a été modifié, false sinon.
      */
-    private boolean addClientSideLore(ItemStack item, Map<Material, String> table) {
+    private boolean addClientSideLore(ItemStack item, Map<Material, String> table, SellTable sell) {
         ItemMeta meta = item.getItemMeta();
 
-        // RÈGLE SIMPLE : Si l'item a DÉJÀ un lore (n'importe lequel), on ne touche à rien.
-        if (meta != null && meta.hasLore()) {
+        // RÈGLE SIMPLE : un item qui a DÉJÀ un lore ou un nom (boutons de menus, objets spéciaux) n'est pas touché.
+        if (meta != null && (meta.hasLore() || meta.hasDisplayName() || meta.hasItemName())) {
             return false;
         }
 
-        // L'item n'a pas de lore, on peut ajouter le nôtre.
-        String lineToAdd = table.get(item.getType());
+        List<String> lines = new ArrayList<>(2);
+        String level = table.get(item.getType());
+        if (level != null) {
+            lines.add(level);
+        }
+        Double unit = sell.prices().get(item.getType());
+        if (unit != null) {
+            DecimalFormat f = format(sell.pattern());
+            int amount = item.getAmount();
+            lines.add(amount > 1
+                    ? sell.stackLine().replace("%price%", f.format(unit)).replace("%total%", f.format(unit * amount))
+                        .replace("%amount%", Integer.toString(amount))
+                    : sell.unitLine().replace("%price%", f.format(unit)));
+        }
+        if (lines.isEmpty()) {
+            return false;
+        }
 
         // Si meta est null (cas d'un item de base sans aucune donnée), on le crée.
         if (meta == null) {
@@ -277,10 +395,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             if (meta == null) return false; // Ne devrait pas arriver pour les items normaux
         }
 
-        List<String> newLoreList = new ArrayList<>(1);
-        newLoreList.add(lineToAdd);
-
-        meta.setLore(newLoreList);
+        meta.setLore(lines);
         item.setItemMeta(meta);
 
         return true; // L'item a été modifié avec succès.

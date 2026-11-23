@@ -3,7 +3,7 @@
 # ======================================================================== #
 #
 # Plugin : ajoute dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2, côté client seulement
-# (ProtocolLib) : l'item du serveur n'est jamais modifié, et un item qui a déjà un lore n'est pas touché.
+# (ProtocolLib) : l'item du serveur n'est jamais modifié, et un item qui a déjà un lore ou un nom n'est pas touché.
 # Les valeurs viennent du fichier de blocs de SuperiorSkyblock2 (superior-skyblock-values-path).
 # Les textes des commandes sont dans messages.yml.
 #
@@ -24,3 +24,15 @@ lore-text: "&8%value% Niv. d'île"
 
 # Chemin vers le fichier de valeurs de SuperiorSkyblock2, relatif au dossier principal du serveur.
 superior-skyblock-values-path: "plugins/SuperiorSkyblock2/block-values/levels.yml"
+
+# Prix de revente à la boutique (ShopGUIPlus), même principe : une ligne sous la valeur d'île, côté client seulement.
+# Les prix viennent des fichiers de boutiques (sellPrice / quantity), pour les objets simples seulement (sans nom,
+# lore, enchantements ni données : ceux que la boutique reprend). Un objet nommé ou décoré (bouton de menu) n'a
+# aucune ligne. Les joueurs en créatif ne reçoivent aucune ligne (le client la garderait comme un vrai lore).
+# %price% prix d'un objet, %total% prix du stack, %amount% nombre d'objets du stack.
+sell-lore-enabled: true
+sell-lore-text: "&8%price% SHC à la revente"
+sell-lore-stack-text: "&8%price% SHC à la revente &8(%total% les %amount%)"
+price-format: "#,##0.##"
+# Dossier des boutiques de ShopGUIPlus, relatif au dossier principal du serveur. Relu par /shlorevalue reload.
+shopguiplus-shops-path: "plugins/ShopGUIPlus/shops"
