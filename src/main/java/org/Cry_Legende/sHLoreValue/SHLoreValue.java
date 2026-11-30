@@ -20,6 +20,12 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.ChatColor;
+import org.bukkit.GameMode;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerGameModeChangeEvent;
 
 import java.io.File;
 import java.io.IOException;
@@ -28,7 +34,7 @@ import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompleter {
+public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
 
     private static final String PERMISSION_RELOAD = "shlorevalue.admin.reload";
     private static final String MESSAGES_FILE = "messages.yml";
@@ -53,6 +59,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
         protocolManager = ProtocolLibrary.getProtocolManager();
         setupPacketListeners();
+        getServer().getPluginManager().registerEvents(this, this);
 
         PluginCommand command = getCommand("shlorevalue");
         if (command != null) {
@@ -210,7 +217,36 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         });
     }
 
+    /**
+     * Joueur en créatif : rien n'est ajouté. En créatif, le client renvoie au serveur les objets tels qu'il les voit
+     * (inventaire du mode créatif) : la ligne ajoutée à l'écran deviendrait une vraie ligne de l'objet.
+     */
+    private static boolean enCreatif(PacketEvent event) {
+        Player joueur = event.getPlayer();
+        return joueur != null && joueur.getGameMode() == GameMode.CREATIVE;
+    }
+
+    /**
+     * En passant en créatif (ou en en sortant), l'inventaire est renvoyé au tick suivant : les objets déjà affichés avec
+     * la ligne la perdent avant que le client puisse les renvoyer, et la retrouvent à la sortie du créatif.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void changementDeMode(PlayerGameModeChangeEvent event) {
+        if (event.getNewGameMode() != GameMode.CREATIVE && event.getPlayer().getGameMode() != GameMode.CREATIVE) {
+            return;
+        }
+        Player joueur = event.getPlayer();
+        getServer().getScheduler().runTask(this, () -> {
+            if (joueur.isOnline()) {
+                joueur.updateInventory();
+            }
+        });
+    }
+
     private void modifyItemPacket(PacketEvent event) {
+        if (enCreatif(event)) {
+            return;
+        }
         Map<Material, String> table = cachedLoreLines;
         PacketContainer packet = event.getPacket();
         ItemStack item = packet.getItemModifier().read(0);
@@ -225,6 +261,9 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     }
 
     private void modifyWindowItemsPacket(PacketEvent event) {
+        if (enCreatif(event)) {
+            return;
+        }
         Map<Material, String> table = cachedLoreLines;
         PacketContainer packet = event.getPacket();
         // Le paquet WINDOW_ITEMS utilise une List, contrairement à SET_SLOT.

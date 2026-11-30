@@ -16,6 +16,11 @@
 
 Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via ProtocolLib).
 
+- L'objet du serveur n'est jamais modifié, et un objet qui a déjà une description n'est pas touché.
+- Un joueur en mode créatif ne voit pas la ligne : en créatif, le client renvoie les objets tels qu'il les voit et la
+  ligne serait devenue une vraie description de l'objet. Son inventaire est renvoyé quand il passe en créatif ou en
+  sort.
+
 Utilisé sur : **Opale**.
 
 ## Dépendances
