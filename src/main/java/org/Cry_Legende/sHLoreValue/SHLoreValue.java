@@ -38,8 +38,6 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     private static final String PERMISSION_RELOAD = "shlorevalue.admin.reload";
     private static final String MESSAGES_FILE = "messages.yml";
-    private static final String DEFAULT_LORE = "&8%value% Niv. d'île";
-    private static final String DEFAULT_SSB2_PATH = "plugins/SuperiorSkyblock2/block-values/levels.yml";
 
     // Table optimisée : contient directement la ligne de lore finale pour chaque matériau. Elle n'est jamais modifiée
     // après sa publication : un reload en construit une nouvelle et l'échange d'un coup, les threads de paquets
@@ -50,12 +48,21 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
-        if (!new File(getDataFolder(), MESSAGES_FILE).exists()) {
-            saveResource(MESSAGES_FILE, false);
+        // config.yml et messages.yml, complétés par les options nouvelles du jar
+        YamlConfiguration config;
+        try {
+            config = FichierConfig.charger(this, "config.yml");
+        } catch (IOException | InvalidConfigurationException e) {
+            getLogger().severe("config.yml illisible, réglages du jar utilisés : " + e.getMessage());
+            config = jarFile("config.yml");
         }
-        messages = withDefaults(YamlConfiguration.loadConfiguration(new File(getDataFolder(), MESSAGES_FILE)));
-        loadConfigValues(); // Charge la config et pré-calcule les lores
+        try {
+            messages = FichierConfig.charger(this, MESSAGES_FILE);
+        } catch (IOException | InvalidConfigurationException e) {
+            getLogger().severe("messages.yml illisible, textes du jar utilisés : " + e.getMessage());
+            messages = jarFile(MESSAGES_FILE);
+        }
+        loadConfigValues(config); // Charge la config et pré-calcule les lores
 
         protocolManager = ProtocolLibrary.getProtocolManager();
         setupPacketListeners();
@@ -72,10 +79,9 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     /**
      * Charge les valeurs depuis le fichier de SuperiorSkyblock2 et les pré-calcule.
      */
-    private void loadConfigValues() {
-        FileConfiguration config = getConfig();
-        String loreTextFormat = config.getString("lore-text", DEFAULT_LORE);
-        String ssb2ValuesPath = config.getString("superior-skyblock-values-path", DEFAULT_SSB2_PATH);
+    private void loadConfigValues(FileConfiguration config) {
+        String loreTextFormat = config.getString("lore-text");
+        String ssb2ValuesPath = config.getString("superior-skyblock-values-path");
 
         File ssbValuesFile = ssbFile(ssb2ValuesPath);
         if (!ssbValuesFile.exists()) {
@@ -97,20 +103,21 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     private Map<Material, String> buildTable(String loreTextFormat, FileConfiguration ssbConfig) {
         Map<Material, String> table = new EnumMap<>(Material.class);
         for (String key : ssbConfig.getKeys(false)) {
-            try {
-                Material material = Material.valueOf(key.toUpperCase());
-
-                if (ssbConfig.isDouble(key) || ssbConfig.isInt(key)) {
-                    double value = ssbConfig.getDouble(key, 0.0);
-
-                    if (value > 0) {
-                        // On formate et pré-calcule la ligne de lore directement
-                        String formattedValue = (value % 1 == 0) ? String.valueOf((int) value) : String.valueOf(value);
-                        table.put(material, ChatColor.translateAlternateColorCodes('&', loreTextFormat.replace("%value%", formattedValue)));
-                    }
-                }
-            } catch (IllegalArgumentException ex) {
+            // Nom du jeu (STONE, stone ou minecraft:stone) ; les blocs propres à SuperiorSkyblock2 (BDC:...) n'en sont pas
+            Material material = NomsJeu.materiau(key, null, null);
+            if (material == null) {
                 getLogger().warning("Matériau '" + key + "' ignoré (invalide).");
+                continue;
+            }
+
+            if (ssbConfig.isDouble(key) || ssbConfig.isInt(key)) {
+                double value = ssbConfig.getDouble(key, 0.0);
+
+                if (value > 0) {
+                    // On formate et pré-calcule la ligne de lore directement
+                    String formattedValue = (value % 1 == 0) ? String.valueOf((int) value) : String.valueOf(value);
+                    table.put(material, ChatColor.translateAlternateColorCodes('&', loreTextFormat.replace("%value%", formattedValue)));
+                }
             }
         }
         return Collections.unmodifiableMap(table);
@@ -122,17 +129,16 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
      * donne le fichier et l'erreur.
      */
     private void reloadAll(CommandSender sender) {
-        File configFile = new File(getDataFolder(), "config.yml");
-        YamlConfiguration newConfig = new YamlConfiguration();
-        YamlConfiguration newMessages = new YamlConfiguration();
+        YamlConfiguration newConfig;
+        YamlConfiguration newMessages;
         YamlConfiguration ssbConfig = new YamlConfiguration();
         String current = "config.yml";
         try {
-            newConfig.load(configFile);
+            newConfig = FichierConfig.charger(this, current);
             current = MESSAGES_FILE;
-            newMessages.load(new File(getDataFolder(), MESSAGES_FILE));
+            newMessages = FichierConfig.charger(this, current);
             // Le chemin de SSB2 est celui du nouveau config.yml, avec le défaut du jar si la clé manque
-            String path = newConfig.getString("superior-skyblock-values-path", DEFAULT_SSB2_PATH);
+            String path = newConfig.getString("superior-skyblock-values-path");
             File ssbValuesFile = ssbFile(path);
             current = path;
             if (!ssbValuesFile.isFile()) {
@@ -140,14 +146,15 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             }
             ssbConfig.load(ssbValuesFile);
         } catch (IOException | InvalidConfigurationException e) {
-            getLogger().severe("Rechargement annulé, " + current + " : " + e.getMessage());
-            sender.sendMessage(message("reload-failed").replace("%file%", current).replace("%error%", firstLine(e)));
+            // L'erreur du lecteur YAML, sans le nom du fichier ajouté par FichierConfig
+            Exception source = e.getCause() instanceof InvalidConfigurationException cause ? cause : e;
+            getLogger().severe("Rechargement annulé, " + current + " : " + source.getMessage());
+            sender.sendMessage(message("reload-failed").replace("%file%", current).replace("%error%", firstLine(source)));
             return;
         }
 
-        reloadConfig();
-        messages = withDefaults(newMessages);
-        Map<Material, String> table = buildTable(newConfig.getString("lore-text", DEFAULT_LORE), ssbConfig);
+        messages = newMessages;
+        Map<Material, String> table = buildTable(newConfig.getString("lore-text"), ssbConfig);
         cachedLoreLines = table;
         getLogger().info("Rechargé : " + table.size() + " valeurs de blocs (" + sender.getName() + ").");
         sender.sendMessage(message("reloaded").replace("%count%", String.valueOf(table.size())));
@@ -160,18 +167,20 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         return line.length() > 160 ? line.substring(0, 160) + "..." : line;
     }
 
-    /** Les clés absentes du messages.yml du serveur reprennent le texte du jar. */
-    private YamlConfiguration withDefaults(YamlConfiguration loaded) {
-        try (Reader defaults = new InputStreamReader(getResource(MESSAGES_FILE), StandardCharsets.UTF_8)) {
-            loaded.setDefaults(YamlConfiguration.loadConfiguration(defaults));
+    /** Contenu d'un fichier du jar, pour démarrer quand celui du serveur est illisible. */
+    private YamlConfiguration jarFile(String name) {
+        try (Reader in = new InputStreamReader(getResource(name), StandardCharsets.UTF_8)) {
+            return YamlConfiguration.loadConfiguration(in);
         } catch (IOException | RuntimeException e) {
-            getLogger().warning("messages.yml du jar illisible : " + e.getMessage());
+            getLogger().warning(name + " du jar illisible : " + e.getMessage());
+            return new YamlConfiguration();
         }
-        return loaded;
     }
 
+    /** Texte de messages.yml ; une clé absente du fichier du serveur reprend le texte du jar. */
     private String message(String key) {
-        return ChatColor.translateAlternateColorCodes('&', messages.getString(key, key));
+        String text = messages.getString(key);
+        return ChatColor.translateAlternateColorCodes('&', text != null ? text : key);
     }
 
     @Override
