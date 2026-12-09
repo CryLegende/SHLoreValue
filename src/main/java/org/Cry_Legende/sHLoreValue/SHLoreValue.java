@@ -33,6 +33,10 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Pattern;
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 
 public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompleter, Listener {
 
@@ -45,6 +49,10 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     private volatile Map<Material, String> cachedLoreLines = Map.of();
     private volatile YamlConfiguration messages = new YamlConfiguration();
     private ProtocolManager protocolManager;
+    // Ligne de lore telle que le client la voit, valeur quelconque : un objet qui la porte en vrai l'a reçue d'un
+    // client en créatif (il renvoie les objets tels qu'il les affiche)
+    private volatile Pattern bakedLine;
+    private ConversionObjets conversion;
 
     @Override
     public void onEnable() {
@@ -63,6 +71,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             messages = jarFile(MESSAGES_FILE);
         }
         loadConfigValues(config); // Charge la config et pré-calcule les lores
+        startConversion();
 
         protocolManager = ProtocolLibrary.getProtocolManager();
         setupPacketListeners();
@@ -76,11 +85,61 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     }
 
+    @Override
+    public void onDisable() {
+        if (conversion != null) {
+            conversion.arreter();
+            conversion = null;
+        }
+    }
+
+    /**
+     * Objets qui portent la ligne en vrai (lore d'une seule ligne au format de lore-text) : la ligne est retirée, ils
+     * redeviennent l'objet normal et s'empilent avec les autres. Matières suivies : celles qui ont une valeur.
+     */
+    private void startConversion() {
+        if (conversion != null) {
+            conversion.arreter();
+        }
+        conversion = new ConversionObjets(this, cachedLoreLines.keySet(), (objet, porteur) -> withoutBakedLine(objet));
+    }
+
+    private ItemStack withoutBakedLine(ItemStack item) {
+        Pattern pattern = bakedLine;
+        if (pattern == null || !item.hasItemMeta()) {
+            return null;
+        }
+        ItemMeta meta = item.getItemMeta();
+        List<Component> lore = meta.hasLore() ? meta.lore() : null;
+        if (lore == null || lore.size() != 1
+                || !pattern.matcher(PlainTextComponentSerializer.plainText().serialize(lore.get(0)).strip()).matches()) {
+            return null;
+        }
+        meta.lore(null);
+        item.setItemMeta(meta);
+        return item;
+    }
+
+    /** Ligne de lore-text sans couleurs, %value% pour n'importe quel nombre ; null sans %value%. */
+    private static Pattern bakedLinePattern(String loreText) {
+        if (loreText == null) {
+            return null;
+        }
+        String plain = ChatColor.stripColor(ChatColor.translateAlternateColorCodes('&', loreText)).strip();
+        int at = plain.indexOf("%value%");
+        if (at < 0) {
+            return null;
+        }
+        return Pattern.compile(Pattern.quote(plain.substring(0, at)) + "-?[0-9][0-9.,]*(?:E-?[0-9]+)?"
+                + Pattern.quote(plain.substring(at + "%value%".length())));
+    }
+
     /**
      * Charge les valeurs depuis le fichier de SuperiorSkyblock2 et les pré-calcule.
      */
     private void loadConfigValues(FileConfiguration config) {
         String loreTextFormat = config.getString("lore-text");
+        bakedLine = bakedLinePattern(loreTextFormat);
         String ssb2ValuesPath = config.getString("superior-skyblock-values-path");
 
         File ssbValuesFile = ssbFile(ssb2ValuesPath);
@@ -156,6 +215,8 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         messages = newMessages;
         Map<Material, String> table = buildTable(newConfig.getString("lore-text"), ssbConfig);
         cachedLoreLines = table;
+        bakedLine = bakedLinePattern(newConfig.getString("lore-text"));
+        startConversion();
         getLogger().info("Rechargé : " + table.size() + " valeurs de blocs (" + sender.getName() + ").");
         sender.sendMessage(message("reloaded").replace("%count%", String.valueOf(table.size())));
     }

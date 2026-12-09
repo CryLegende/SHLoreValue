@@ -20,6 +20,10 @@ Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (c
 - Un joueur en mode créatif ne voit pas la ligne : en créatif, le client renvoie les objets tels qu'il les voit et la
   ligne serait devenue une vraie description de l'objet. Son inventaire est renvoyé quand il passe en créatif ou en
   sort.
+- Un objet qui porte cette ligne en vraie description (une seule ligne au format de `lore-text`, quelle que soit la
+  valeur) la perd : il redevient l'objet normal et s'empile avec les autres. Ces objets sont remplacés dans
+  l'inventaire et le coffre de l'End d'un joueur à sa connexion, dans un conteneur posé quand un joueur l'ouvre, et
+  dans l'inventaire du joueur après un ramassage, à la fermeture d'un inventaire et toutes les 30 s environ.
 
 Utilisé sur : **Opale**.
 

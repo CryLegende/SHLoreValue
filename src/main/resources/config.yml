@@ -5,6 +5,8 @@
 # Plugin : ajoute dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2, côté client seulement
 # (ProtocolLib) : l'item du serveur n'est jamais modifié, et un item qui a déjà un lore n'est pas touché.
 # Les valeurs viennent du fichier de blocs de SuperiorSkyblock2 (superior-skyblock-values-path).
+# Un objet qui porte cette ligne en vrai lore (une seule ligne au format de lore-text, valeur quelconque) la perd à son
+# passage dans l'inventaire d'un joueur ou dans un conteneur ouvert, et s'empile de nouveau avec les autres.
 # Les textes des commandes sont dans messages.yml.
 #
 # Commande (racine /shlorevalue, pas d'alias) :
