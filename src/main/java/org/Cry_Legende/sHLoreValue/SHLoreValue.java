@@ -162,7 +162,11 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     private Map<Material, String> buildTable(String loreTextFormat, FileConfiguration ssbConfig) {
         Map<Material, String> table = new EnumMap<>(Material.class);
         for (String key : ssbConfig.getKeys(false)) {
-            // Nom du jeu (STONE, stone ou minecraft:stone) ; les blocs propres à SuperiorSkyblock2 (BDC:...) n'en sont pas
+            // Nom du jeu (STONE, stone ou minecraft:stone). Les blocs qu'un autre plugin ajoute à SuperiorSkyblock2
+            // (BDC:...) n'ont pas d'objet du jeu à qui donner la ligne : laissés de côté sans avertissement
+            if (blocAutrePlugin(key)) {
+                continue;
+            }
             Material material = NomsJeu.materiau(key, null, null);
             if (material == null) {
                 getLogger().warning("Matériau '" + key + "' ignoré (invalide).");
@@ -180,6 +184,12 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             }
         }
         return Collections.unmodifiableMap(table);
+    }
+
+    /** Clé « PLUGIN:BLOC » d'un bloc ajouté par un autre plugin ; « minecraft:stone » reste un nom du jeu. */
+    static boolean blocAutrePlugin(String key) {
+        int deuxPoints = key.indexOf(':');
+        return deuxPoints > 0 && !key.substring(0, deuxPoints).equalsIgnoreCase("minecraft");
     }
 
     /**
