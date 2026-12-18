@@ -3,8 +3,8 @@ version: '${project.version}'
 main: org.Cry_Legende.sHLoreValue.SHLoreValue
 api-version: '1.21'
 author: Cry_Legende
-description: Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via ProtocolLib).
-depend: [ProtocolLib]
+description: Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via packetevents).
+depend: [packetevents]
 
 commands:
   shlorevalue:

@@ -4,7 +4,7 @@
 
 # SHLoreValue
 
-*Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via ProtocolLib).*
+*Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via packetevents).*
 
 <img src="https://img.shields.io/badge/Paper-26.3-f2a900?style=for-the-badge" alt="Paper 26.3"> <img src="https://img.shields.io/badge/Java-25-e76f00?style=for-the-badge" alt="Java 25"> <img src="https://img.shields.io/badge/SkyHand-Opale-3aa655?style=for-the-badge" alt="SkyHand Opale">
 
@@ -14,9 +14,14 @@
 
 ## Présentation
 
-Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via ProtocolLib).
+Affiche dans le lore des items leur valeur en niveau d'île SuperiorSkyblock2 (côté client, via packetevents).
 
 - L'objet du serveur n'est jamais modifié, et un objet qui a déjà une description n'est pas touché.
+- Seuls les deux paquets d'inventaire (une case, toutes les cases d'une fenêtre) sont lus, sur les fils réseau et
+  jamais sur le fil principal du serveur. Un objet sans composant (le cas courant d'un bloc) reçoit sa ligne par
+  quelques octets glissés dans le paquet, sans le décoder ni le réécrire ; un objet avec composants est décodé seul.
+  Ce format est vérifié au démarrage contre l'encodage de packetevents : s'il change avec une version du jeu, le
+  paquet est décodé en entier et un avertissement le dit dans la console.
 - Un joueur en mode créatif ne voit pas la ligne : en créatif, le client renvoie les objets tels qu'il les voit et la
   ligne serait devenue une vraie description de l'objet. Son inventaire est renvoyé quand il passe en créatif ou en
   sort.
@@ -29,7 +34,7 @@ Utilisé sur : **Opale**.
 
 ## Dépendances
 
-- Obligatoires : `ProtocolLib`
+- Obligatoires : `packetevents`
 
 ## Commandes
 

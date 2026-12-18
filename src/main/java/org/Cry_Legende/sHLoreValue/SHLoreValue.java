@@ -1,12 +1,9 @@
 package org.Cry_Legende.sHLoreValue;
 
-import com.comphenix.protocol.PacketType;
-import com.comphenix.protocol.ProtocolLibrary;
-import com.comphenix.protocol.ProtocolManager;
-import com.comphenix.protocol.events.PacketContainer;
-import com.comphenix.protocol.events.ListenerPriority;
-import com.comphenix.protocol.events.PacketAdapter;
-import com.comphenix.protocol.events.PacketEvent;
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemLore;
+import com.github.retrooper.packetevents.protocol.item.type.ItemType;
+import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -48,7 +45,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     // lisent toujours une table complète.
     private volatile Map<Material, String> cachedLoreLines = Map.of();
     private volatile YamlConfiguration messages = new YamlConfiguration();
-    private ProtocolManager protocolManager;
+    private PaquetsObjets paquets;
     // Ligne de lore telle que le client la voit, valeur quelconque : un objet qui la porte en vrai l'a reçue d'un
     // client en créatif (il renvoie les objets tels qu'il les affiche)
     private volatile Pattern bakedLine;
@@ -70,11 +67,10 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             getLogger().severe("messages.yml illisible, textes du jar utilisés : " + e.getMessage());
             messages = jarFile(MESSAGES_FILE);
         }
+        paquets = new PaquetsObjets(this);
         loadConfigValues(config); // Charge la config et pré-calcule les lores
         startConversion();
-
-        protocolManager = ProtocolLibrary.getProtocolManager();
-        setupPacketListeners();
+        PacketEvents.getAPI().getEventManager().registerListener(paquets);
         getServer().getPluginManager().registerEvents(this, this);
 
         PluginCommand command = getCommand("shlorevalue");
@@ -87,6 +83,10 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     @Override
     public void onDisable() {
+        if (paquets != null) {
+            PacketEvents.getAPI().getEventManager().unregisterListener(paquets);
+            paquets = null;
+        }
         if (conversion != null) {
             conversion.arreter();
             conversion = null;
@@ -146,11 +146,13 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         if (!ssbValuesFile.exists()) {
             getLogger().severe("Fichier de valeurs de SSB2 non trouvé : " + ssbValuesFile.getAbsolutePath());
             cachedLoreLines = Map.of();
+            paquets.publier(Map.of());
             return;
         }
 
         FileConfiguration ssbConfig = YamlConfiguration.loadConfiguration(ssbValuesFile);
         cachedLoreLines = buildTable(loreTextFormat, ssbConfig);
+        paquets.publier(lignesPaquets(cachedLoreLines));
         getLogger().info("Chargé " + cachedLoreLines.size() + " valeurs de blocs depuis le fichier de SuperiorSkyblock2.");
     }
 
@@ -193,6 +195,43 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     }
 
     /**
+     * Ligne de chaque matériau sous la forme des paquets. Le texte passe une fois par la description d'un objet du
+     * serveur : la ligne a exactement l'aspect qu'elle aurait sur un vrai objet (couleur, italique). Une ligne par
+     * texte, partagée par les objets qui ont la même valeur.
+     */
+    private Map<ItemType, ItemLore> lignesPaquets(Map<Material, String> table) {
+        Map<String, ItemLore> parTexte = new HashMap<>();
+        Map<ItemType, ItemLore> lignes = new HashMap<>();
+        List<String> inconnus = new ArrayList<>();
+        for (Map.Entry<Material, String> entree : table.entrySet()) {
+            Material material = entree.getKey();
+            // Blocs sans objet (WALL_TORCH, POTTED_..., tiges) : jamais dans un inventaire
+            if (!material.isItem()) {
+                continue;
+            }
+            ItemType type = ItemTypes.getByName(material.getKey().toString());
+            if (type == null) {
+                inconnus.add(material.getKey().getKey());
+                continue;
+            }
+            lignes.put(type, parTexte.computeIfAbsent(entree.getValue(), SHLoreValue::ligne));
+        }
+        if (!inconnus.isEmpty()) {
+            getLogger().warning(inconnus.size() + " objet(s) inconnu(s) de packetevents, affichés sans ligne : "
+                    + String.join(", ", inconnus.subList(0, Math.min(10, inconnus.size())))
+                    + (inconnus.size() > 10 ? "..." : "") + ".");
+        }
+        return Map.copyOf(lignes);
+    }
+
+    private static ItemLore ligne(String texte) {
+        ItemStack sonde = new ItemStack(Material.STONE);
+        ItemMeta meta = sonde.getItemMeta();
+        meta.setLore(List.of(texte));
+        return new ItemLore(List.copyOf(meta.lore()));
+    }
+
+    /**
      * Relit config.yml, messages.yml et le fichier de valeurs de SuperiorSkyblock2, puis remplace la table de lores.
      * Si l'un des trois est absent ou invalide, rien n'est appliqué : l'ancienne table reste en place et le message
      * donne le fichier et l'erreur.
@@ -225,6 +264,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         messages = newMessages;
         Map<Material, String> table = buildTable(newConfig.getString("lore-text"), ssbConfig);
         cachedLoreLines = table;
+        paquets.publier(lignesPaquets(table));
         bakedLine = bakedLinePattern(newConfig.getString("lore-text"));
         startConversion();
         getLogger().info("Rechargé : " + table.size() + " valeurs de blocs (" + sender.getName() + ").");
@@ -278,35 +318,6 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     }
 
     /**
-     * Met en place les listeners de paquets pour modifier les items envoyés au client.
-     * La partie qui gérait le retrait du lore a été supprimée.
-     */
-    private void setupPacketListeners() {
-        protocolManager.addPacketListener(new PacketAdapter(this,
-            ListenerPriority.NORMAL,
-            PacketType.Play.Server.SET_SLOT,
-            PacketType.Play.Server.WINDOW_ITEMS) {
-            @Override
-            public void onPacketSending(PacketEvent event) {
-                if (event.getPacketType() == PacketType.Play.Server.SET_SLOT) {
-                    modifyItemPacket(event);
-                } else if (event.getPacketType() == PacketType.Play.Server.WINDOW_ITEMS) {
-                    modifyWindowItemsPacket(event);
-                }
-            }
-        });
-    }
-
-    /**
-     * Joueur en créatif : rien n'est ajouté. En créatif, le client renvoie au serveur les objets tels qu'il les voit
-     * (inventaire du mode créatif) : la ligne ajoutée à l'écran deviendrait une vraie ligne de l'objet.
-     */
-    private static boolean enCreatif(PacketEvent event) {
-        Player joueur = event.getPlayer();
-        return joueur != null && joueur.getGameMode() == GameMode.CREATIVE;
-    }
-
-    /**
      * En passant en créatif (ou en en sortant), l'inventaire est renvoyé au tick suivant : les objets déjà affichés avec
      * la ligne la perdent avant que le client puisse les renvoyer, et la retrouvent à la sortie du créatif.
      */
@@ -321,87 +332,5 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
                 joueur.updateInventory();
             }
         });
-    }
-
-    private void modifyItemPacket(PacketEvent event) {
-        if (enCreatif(event)) {
-            return;
-        }
-        Map<Material, String> table = cachedLoreLines;
-        PacketContainer packet = event.getPacket();
-        ItemStack item = packet.getItemModifier().read(0);
-
-        // On ne traite que les items qui ont une valeur dans notre cache
-        if (item != null && table.containsKey(item.getType())) {
-            ItemStack clone = item.clone(); // On clone pour ne pas modifier l'item serveur
-            if (addClientSideLore(clone, table)) { // Si l'ajout de lore a réussi...
-                packet.getItemModifier().write(0, clone); // ...on envoie le clone modifié au client.
-            }
-        }
-    }
-
-    private void modifyWindowItemsPacket(PacketEvent event) {
-        if (enCreatif(event)) {
-            return;
-        }
-        Map<Material, String> table = cachedLoreLines;
-        PacketContainer packet = event.getPacket();
-        // Le paquet WINDOW_ITEMS utilise une List, contrairement à SET_SLOT.
-        // ProtocolLib gère cette différence via les modifiers (getItemListModifier vs getItemModifier).
-        List<ItemStack> items = packet.getItemListModifier().read(0);
-        List<ItemStack> modifiedItems = new ArrayList<>(items.size());
-        boolean changed = false;
-
-        for (ItemStack item : items) {
-            if (item != null && table.containsKey(item.getType())) {
-                ItemStack clone = item.clone();
-                if (addClientSideLore(clone, table)) {
-                    modifiedItems.add(clone);
-                    changed = true;
-                } else {
-                    modifiedItems.add(item); // Ajoute l'original si pas de modif
-                }
-            } else {
-                modifiedItems.add(item);
-            }
-        }
-
-        if (changed) {
-            packet.getItemListModifier().write(0, modifiedItems);
-        }
-    }
-
-    /**
-     * LOGIQUE PRINCIPALE SIMPLIFIÉE
-     * Ajoute le lore à un item SEULEMENT s'il n'a pas déjà de lore.
-     *
-     * @param item L'item (un clone) à modifier.
-     * @param table La table de lores en vigueur pour ce paquet.
-     * @return true si l'item a été modifié, false sinon.
-     */
-    private boolean addClientSideLore(ItemStack item, Map<Material, String> table) {
-        ItemMeta meta = item.getItemMeta();
-
-        // RÈGLE SIMPLE : Si l'item a DÉJÀ un lore (n'importe lequel), on ne touche à rien.
-        if (meta != null && meta.hasLore()) {
-            return false;
-        }
-
-        // L'item n'a pas de lore, on peut ajouter le nôtre.
-        String lineToAdd = table.get(item.getType());
-
-        // Si meta est null (cas d'un item de base sans aucune donnée), on le crée.
-        if (meta == null) {
-            meta = getServer().getItemFactory().getItemMeta(item.getType());
-            if (meta == null) return false; // Ne devrait pas arriver pour les items normaux
-        }
-
-        List<String> newLoreList = new ArrayList<>(1);
-        newLoreList.add(lineToAdd);
-
-        meta.setLore(newLoreList);
-        item.setItemMeta(meta);
-
-        return true; // L'item a été modifié avec succès.
     }
 }
