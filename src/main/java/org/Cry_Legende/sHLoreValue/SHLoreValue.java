@@ -4,6 +4,7 @@ import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemLore;
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
+import io.papermc.paper.datacomponent.DataComponentTypes;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -106,15 +107,17 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     private ItemStack withoutBakedLine(ItemStack item) {
         Pattern pattern = bakedLine;
-        if (pattern == null || !item.hasItemMeta()) {
+        if (pattern == null) {
+            return null;
+        }
+        // Le lore seul : la meta recopie tous les composants de l'objet, et presque aucun ne porte la ligne
+        io.papermc.paper.datacomponent.item.ItemLore lore = item.getData(DataComponentTypes.LORE);
+        List<Component> lines = lore == null ? List.of() : lore.lines();
+        if (lines.size() != 1
+                || !pattern.matcher(PlainTextComponentSerializer.plainText().serialize(lines.get(0)).strip()).matches()) {
             return null;
         }
         ItemMeta meta = item.getItemMeta();
-        List<Component> lore = meta.hasLore() ? meta.lore() : null;
-        if (lore == null || lore.size() != 1
-                || !pattern.matcher(PlainTextComponentSerializer.plainText().serialize(lore.get(0)).strip()).matches()) {
-            return null;
-        }
         meta.lore(null);
         item.setItemMeta(meta);
         return item;
