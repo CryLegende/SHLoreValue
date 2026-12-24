@@ -5,6 +5,10 @@ import com.github.retrooper.packetevents.protocol.component.builtin.item.ItemLor
 import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import io.papermc.paper.datacomponent.DataComponentTypes;
+import org.Cry_Legende.socle.ConversionObjets;
+import org.Cry_Legende.socle.FichierConfig;
+import org.Cry_Legende.socle.NomsJeu;
+import org.Cry_Legende.socle.Socle;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -54,6 +58,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
 
     @Override
     public void onEnable() {
+        Socle.demarrer(this);
         // config.yml et messages.yml, complétés par les options nouvelles du jar
         YamlConfiguration config;
         try {
