@@ -186,12 +186,9 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
                 continue;
             }
 
-            if (ssbConfig.isDouble(key) || ssbConfig.isInt(key)) {
-                double value = ssbConfig.getDouble(key, 0.0);
-
-                if (value > 0) {
-                    table.put(material, Couleurs.codes(loreTextFormat.replace("%value%", nombre(value))));
-                }
+            // Entier, décimal ou nombre au-delà de deux milliards
+            if (ssbConfig.get(key) instanceof Number value && value.doubleValue() > 0) {
+                table.put(material, Couleurs.codes(loreTextFormat.replace("%value%", nombre(value.doubleValue()))));
             }
         }
         return Collections.unmodifiableMap(table);
