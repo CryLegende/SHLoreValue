@@ -1,5 +1,6 @@
 # Messages de SHLoreValue. Codes couleur avec '&'.
-# Variables : %count% (valeurs de blocs chargées), %file% et %error% (fichier invalide au rechargement).
+# Variables : %count% (valeurs de blocs chargées), %file% et %error% (fichier absent ou illisible au rechargement, et ce qui
+# ne va pas, avec la ligne).
 
 no-permission: "&7&l« &c&lSH &8&l» &7Vous n'avez pas la &cpermission &7d'utiliser cette commande."
 usage: "&7&l« &e&lSH &8&l» &7Usage : &e/shlorevalue reload&7."

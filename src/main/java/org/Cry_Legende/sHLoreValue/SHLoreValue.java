@@ -6,7 +6,9 @@ import com.github.retrooper.packetevents.protocol.item.type.ItemType;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import org.Cry_Legende.socle.ConversionObjets;
+import org.Cry_Legende.socle.Couleurs;
 import org.Cry_Legende.socle.FichierConfig;
+import org.Cry_Legende.socle.FichierYaml;
 import org.Cry_Legende.socle.NomsJeu;
 import org.Cry_Legende.socle.Socle;
 import org.bukkit.command.Command;
@@ -34,6 +36,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -64,17 +67,17 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         try {
             config = FichierConfig.charger(this, "config.yml");
         } catch (IOException | InvalidConfigurationException e) {
-            getLogger().severe("config.yml illisible, réglages du jar utilisés : " + e.getMessage());
+            getLogger().severe(e.getMessage() + ". Réglages d'origine en attendant : corriger puis /shlorevalue reload.");
             config = jarFile("config.yml");
         }
         try {
             messages = FichierConfig.charger(this, MESSAGES_FILE);
         } catch (IOException | InvalidConfigurationException e) {
-            getLogger().severe("messages.yml illisible, textes du jar utilisés : " + e.getMessage());
+            getLogger().severe(e.getMessage() + ". Textes d'origine en attendant : corriger puis /shlorevalue reload.");
             messages = jarFile(MESSAGES_FILE);
         }
         paquets = new PaquetsObjets(this);
-        loadConfigValues(config); // Charge la config et pré-calcule les lores
+        loadConfigValues(config);
         startConversion();
         PacketEvents.getAPI().getEventManager().registerListener(paquets);
         getServer().getPluginManager().registerEvents(this, this);
@@ -129,11 +132,11 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     }
 
     /** Ligne de lore-text sans couleurs, %value% pour n'importe quel nombre ; null sans %value%. */
-    private static Pattern bakedLinePattern(String loreText) {
+    static Pattern bakedLinePattern(String loreText) {
         if (loreText == null) {
             return null;
         }
-        String plain = ChatColor.stripColor(ChatColor.translateAlternateColorCodes('&', loreText)).strip();
+        String plain = ChatColor.stripColor(Couleurs.codes(loreText)).strip();
         int at = plain.indexOf("%value%");
         if (at < 0) {
             return null;
@@ -187,13 +190,16 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
                 double value = ssbConfig.getDouble(key, 0.0);
 
                 if (value > 0) {
-                    // On formate et pré-calcule la ligne de lore directement
-                    String formattedValue = (value % 1 == 0) ? String.valueOf((int) value) : String.valueOf(value);
-                    table.put(material, ChatColor.translateAlternateColorCodes('&', loreTextFormat.replace("%value%", formattedValue)));
+                    table.put(material, Couleurs.codes(loreTextFormat.replace("%value%", nombre(value))));
                 }
             }
         }
         return Collections.unmodifiableMap(table);
+    }
+
+    /** Une valeur sans décimale inutile : 5, 0.5, 5000000000. */
+    static String nombre(double value) {
+        return value == Math.rint(value) && value < 1e15 ? String.valueOf((long) value) : String.valueOf(value);
     }
 
     /** Clé « PLUGIN:BLOC » d'un bloc ajouté par un autre plugin ; « minecraft:stone » reste un nom du jeu. */
@@ -260,12 +266,13 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
             if (!ssbValuesFile.isFile()) {
                 throw new IOException("fichier introuvable");
             }
-            ssbConfig.load(ssbValuesFile);
+            String text = Files.readString(ssbValuesFile.toPath(), StandardCharsets.UTF_8);
+            FichierYaml.lire(path, text);
+            ssbConfig.loadFromString(text);
         } catch (IOException | InvalidConfigurationException e) {
-            // L'erreur du lecteur YAML, sans le nom du fichier ajouté par FichierConfig
-            Exception source = e.getCause() instanceof InvalidConfigurationException cause ? cause : e;
-            getLogger().severe("Rechargement annulé, " + current + " : " + source.getMessage());
-            sender.sendMessage(message("reload-failed").replace("%file%", current).replace("%error%", firstLine(source)));
+            String problem = problem(e);
+            getLogger().severe("Rechargement annulé, " + current + " : " + problem);
+            sender.sendMessage(message("reload-failed").replace("%file%", current).replace("%error%", problem));
             return;
         }
 
@@ -279,11 +286,12 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
         sender.sendMessage(message("reloaded").replace("%count%", String.valueOf(table.size())));
     }
 
-    private static String firstLine(Exception e) {
-        String text = String.valueOf(e.getMessage()).strip();
-        int end = text.indexOf('\n');
-        String line = end < 0 ? text : text.substring(0, end).strip();
-        return line.length() > 160 ? line.substring(0, 160) + "..." : line;
+    /** Ce qui ne va pas dans un fichier, avec la ligne et sans le nom du fichier, que le message donne déjà. */
+    private static String problem(Exception e) {
+        if (e instanceof FichierYaml.Illisible unreadable) {
+            return (unreadable.ligne() > 0 ? "ligne " + unreadable.ligne() + " : " : "") + unreadable.probleme();
+        }
+        return String.valueOf((e.getCause() instanceof InvalidConfigurationException cause ? cause : e).getMessage());
     }
 
     /** Contenu d'un fichier du jar, pour démarrer quand celui du serveur est illisible. */
@@ -299,7 +307,7 @@ public class SHLoreValue extends JavaPlugin implements CommandExecutor, TabCompl
     /** Texte de messages.yml ; une clé absente du fichier du serveur reprend le texte du jar. */
     private String message(String key) {
         String text = messages.getString(key);
-        return ChatColor.translateAlternateColorCodes('&', text != null ? text : key);
+        return Couleurs.codes(text != null ? text : key);
     }
 
     @Override

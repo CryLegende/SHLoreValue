@@ -50,9 +50,6 @@ final class Octets {
      */
     static Octets creer(Map<ItemType, ItemLore> lignes) {
         ServerVersion serveur = PacketEvents.getAPI().getServerManager().getVersion();
-        if (serveur.isOlderThan(ServerVersion.V_1_21_2)) {
-            return null;
-        }
         ItemStack simple = ItemStack.builder().type(ItemTypes.STONE).amount(2).build();
         byte[] sans = encoder(new WrapperPlayServerSetSlot(3, 7, 5, simple));
         if (!formatCase(sans, simple.getType().getId(serveur.toClientVersion()))
